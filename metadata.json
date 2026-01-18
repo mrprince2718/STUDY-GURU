@@ -1,0 +1,5 @@
+{
+  "name": "Study Coach",
+  "description": "An AI-powered application to assist students with their studies. It features performance tracking, flashcard and note generation, a doubt solver, and a community hub. Users must provide their own Gemini API key to access AI features.",
+  "requestFramePermissions": []
+}
