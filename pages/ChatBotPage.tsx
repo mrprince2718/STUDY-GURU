@@ -1,13 +1,12 @@
-
 import React, { useState, useRef, useEffect } from 'react';
+import { GoogleGenAI } from "@google/genai";
 import Card from '../components/ui/Card';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import Spinner from '../components/ui/Spinner';
 
-// Logic constants from the user's provided code
-const LLM_API_URL = "https://backend.buildpicoapps.com/aero/run/llm-api?pk=v1-Z0FBQUFBQnBYNnRiSENveE01LXZyUW9YV0pLWmtHVnF2Q1lKSm9xWGVrNDg1dVVuck8xWDkyaGJQVUFuWE5TWFBSZmk4TWFZSlNRTkd5TnhFRUhwZEd3UEhPT1VrS05WV0E9PQ==";
-const IMAGE_API_URL = "https://backend.buildpicoapps.com/aero/run/image-generation-api?pk=v1-Z0FBQUFBQnBYNnRiSENveE01LXZyUW9YV0pLWmtHVnF2Q1lKSm9xWGVrNDg1dVVuck8xWDkyaGJQVUFuWE5TWFBSZmk4TWFZSlNRTkd5TnhFRUhwZEd3UEhPT1VrS05WV0E9PQ==";
+// Initialize AI
+const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
 interface ChatMessage {
     id: string;
@@ -92,20 +91,38 @@ const ChatBotPage: React.FC = () => {
         });
     };
 
-    const callApi = async (apiUrl: string, prompt: string, prependPersona: boolean = false) => {
-        let finalPrompt = prompt;
-        if (prependPersona) {
-            // Updated persona prompt for better formatting
-            finalPrompt = "Follow instructions precisely! If the user asks to generate, create or make an image, photo, or picture by describing it, You will reply with '/image' + description. Otherwise, you must explain the topic in detail. Use a readable response format with a Main Title (#), Headings (##), Subheadings (###), Paragraphs, and Emojis to make it engaging. Use bullet points for lists. Avoid additional explanations about the format." + prompt;
+    const generateImage = async (prompt: string) => {
+        try {
+            const response = await ai.models.generateContent({
+                model: 'gemini-2.5-flash-image',
+                contents: { parts: [{ text: prompt }] },
+            });
+            for (const part of response.candidates?.[0]?.content?.parts || []) {
+                if (part.inlineData) {
+                    return `data:image/png;base64,${part.inlineData.data}`;
+                }
+            }
+            return null;
+        } catch (e) {
+            console.error(e);
+            return null;
         }
+    };
 
-        const response = await fetch(apiUrl, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({prompt: finalPrompt})
-        });
-
-        return response.json();
+    const generateText = async (prompt: string) => {
+         try {
+             const response = await ai.models.generateContent({
+                model: 'gemini-2.5-flash',
+                contents: prompt,
+                config: {
+                    systemInstruction: "Follow instructions precisely! If the user asks to generate, create or make an image, photo, or picture by describing it, You will reply with '/image' + description. Otherwise, you must explain the topic in detail. Use a readable response format with a Main Title (#), Headings (##), Subheadings (###), Paragraphs, and Emojis to make it engaging. Use bullet points for lists. Avoid additional explanations about the format."
+                }
+            });
+            return response.text;
+        } catch (e) {
+             console.error(e);
+             return null;
+        }
     };
 
     const handleSend = async () => {
@@ -123,36 +140,31 @@ const ChatBotPage: React.FC = () => {
         setInput('');
         setLoading(true);
 
-        // Determine API URL based on input
-        const isDirectImageRequest = userText.startsWith('/image');
-        const apiUrl = isDirectImageRequest ? IMAGE_API_URL : LLM_API_URL;
-        
         try {
-            const prompt = isDirectImageRequest ? userText.substring(6).trim() : userText;
-            const prependPersona = !isDirectImageRequest;
+            let responseText = null;
+            let imageUrl = null;
 
-            const data = await callApi(apiUrl, prompt, prependPersona);
-
-            if (data.status === 'success') {
-                if (isDirectImageRequest) {
-                     addBotImage(data.imageUrl);
-                } else {
-                    // Logic to check if LLM wants to generate an image
-                    if (data.text.trim().toLowerCase().startsWith('/image')) {
-                        const imageDescription = data.text.substring(data.text.toLowerCase().indexOf('/image') + 6).trim();
-                        // Recursive call for image
-                        const imageData = await callApi(IMAGE_API_URL, imageDescription, false);
-                        if (imageData.status === 'success') {
-                            addBotImage(imageData.imageUrl);
-                        } else {
-                            addBotMessage("Error generating image.");
-                        }
-                    } else {
-                        addBotMessage(data.text);
-                    }
-                }
+            // Direct image command
+            if (userText.toLowerCase().startsWith('/image')) {
+                const prompt = userText.substring(6).trim();
+                imageUrl = await generateImage(prompt);
             } else {
-                addBotMessage("An error occurred. Please try again.");
+                // Text chat
+                responseText = await generateText(userText);
+                // Check if the LLM decided to generate an image
+                if (responseText && responseText.trim().toLowerCase().startsWith('/image')) {
+                    const imageDescription = responseText.substring(responseText.toLowerCase().indexOf('/image') + 6).trim();
+                    imageUrl = await generateImage(imageDescription);
+                    responseText = null; // Clear text if we switched to image
+                }
+            }
+
+            if (imageUrl) {
+                addBotImage(imageUrl);
+            } else if (responseText) {
+                addBotMessage(responseText);
+            } else {
+                addBotMessage("Sorry, I encountered an error processing your request.");
             }
 
         } catch (error) {
